@@ -1,0 +1,19 @@
+# Dependabot revisa cada semana si hay versiones nuevas o con parches de seguridad
+# y abre un Pull Request automático para actualizarlas.
+version: 2
+updates:
+  - package-ecosystem: "pip"          # requirements.txt / requirements-dev.txt
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "docker"       # imagen base del Dockerfile
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"  # versiones de las acciones de los workflows
+    directory: "/"
+    schedule:
+      interval: "weekly"

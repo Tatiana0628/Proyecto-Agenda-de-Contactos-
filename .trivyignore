@@ -1,0 +1,3 @@
+# Vulnerabilidades que el equipo revisó y decidió aceptar temporalmente (una por línea, con su motivo).
+# Ejemplo:
+# CVE-2024-12345   # sin parche disponible en la imagen base; no afecta a la app porque ...
