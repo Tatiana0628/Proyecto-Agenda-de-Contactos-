@@ -1,7 +1,12 @@
 name: CI-CD
 
 # CI: corre en cada Pull Request hacia main y en cada push a main.
-# CD: solo corre en push a main (es decir, después de hacer merge) y solo si "Pruebas" pasó.
+# CD: solo corre en push a main (es decir, después de hacer merge) y solo si las pruebas
+#     y los controles de seguridad del código pasaron.
+#
+# Flujo:  secretos (Gitleaks) ─┐
+#         dependencias (Trivy) ├─► build-and-push (GHCR) ─► escaneo-imagen (Trivy)
+#         test (pytest) ───────┘
 on:
   pull_request:
     branches: [main]
@@ -10,8 +15,12 @@ on:
 
 env:
   IMAGE_NAME: ghcr.io/tatiana0628/agenda-contactos
+  TRIVY_IMAGE: aquasec/trivy:0.57.1
+  # Copia pública de la base de datos de vulnerabilidades de Trivy (evita límites de descarga)
+  TRIVY_DB_REPOSITORY: public.ecr.aws/aquasecurity/trivy-db
 
 jobs:
+  # ---------------- CI: pruebas automáticas ----------------
   test:
     name: Pruebas
     runs-on: ubuntu-latest
@@ -43,17 +52,66 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements-dev.txt
 
-      - name: Ejecutar pruebas unitarias y de integración
+      - name: Ejecutar pruebas unitarias, de integración, de regresión, logs y métricas
         run: pytest -v
 
+  # ---------------- DevSecOps: secretos expuestos ----------------
+  secretos:
+    name: Seguridad - secretos (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código con todo el historial
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # Gitleaks revisa todos los commits, no solo el último
+
+      - name: Buscar secretos con Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  # ---------------- DevSecOps: vulnerabilidades en dependencias y Dockerfile ----------------
+  dependencias:
+    name: Seguridad - dependencias y Dockerfile (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # para publicar el reporte en la pestaña Security
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Reporte completo de Trivy (formato SARIF)
+        run: >
+          docker run --rm -v "$PWD:/src" -v trivy-cache:/root/.cache -e TRIVY_DB_REPOSITORY
+          $TRIVY_IMAGE fs --scanners vuln,secret,misconfig --ignorefile /src/.trivyignore
+          --format sarif --output /src/trivy-dependencias.sarif /src
+
+      - name: Publicar resultados en la pestaña Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-dependencias.sarif
+          category: trivy-dependencias
+
+      - name: Fallar si hay vulnerabilidades ALTAS o CRÍTICAS con parche disponible
+        run: >
+          docker run --rm -v "$PWD:/src" -v trivy-cache:/root/.cache -e TRIVY_DB_REPOSITORY
+          $TRIVY_IMAGE fs --scanners vuln,secret,misconfig --ignorefile /src/.trivyignore
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /src
+
+  # ---------------- CD: construir y publicar la imagen ----------------
   build-and-push:
     name: Construir y publicar imagen en GHCR
-    needs: test
+    needs: [test, secretos, dependencias]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
@@ -78,9 +136,56 @@ jobs:
             type=sha,prefix=sha-
 
       - name: Construir y publicar
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # ---------------- DevSecOps: vulnerabilidades en la imagen publicada ----------------
+  escaneo-imagen:
+    name: Seguridad - imagen publicada (Trivy)
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    env:
+      # Se escanea exactamente la imagen recién publicada (por su digest sha256)
+      IMAGEN: ghcr.io/tatiana0628/agenda-contactos@${{ needs.build-and-push.outputs.digest }}
+      TRIVY_USERNAME: ${{ github.actor }}
+      TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Descargar el código (para .trivyignore)
+        uses: actions/checkout@v4
+
+      - name: Reporte de la imagen (formato SARIF)
+        run: >
+          docker run --rm -v "$PWD:/src" -v trivy-cache:/root/.cache
+          -e TRIVY_DB_REPOSITORY -e TRIVY_USERNAME -e TRIVY_PASSWORD
+          $TRIVY_IMAGE image --ignorefile /src/.trivyignore --severity HIGH,CRITICAL
+          --format sarif --output /src/trivy-imagen.sarif "$IMAGEN"
+
+      - name: Publicar resultados en la pestaña Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-imagen.sarif
+          category: trivy-imagen
+
+      - name: Tabla de resultados (visible en el log)
+        run: >
+          docker run --rm -v "$PWD:/src" -v trivy-cache:/root/.cache
+          -e TRIVY_DB_REPOSITORY -e TRIVY_USERNAME -e TRIVY_PASSWORD
+          $TRIVY_IMAGE image --ignorefile /src/.trivyignore --severity HIGH,CRITICAL
+          --ignore-unfixed "$IMAGEN"
+
+      - name: Fallar si la imagen tiene vulnerabilidades CRÍTICAS con parche disponible
+        run: >
+          docker run --rm -v "$PWD:/src" -v trivy-cache:/root/.cache
+          -e TRIVY_DB_REPOSITORY -e TRIVY_USERNAME -e TRIVY_PASSWORD
+          $TRIVY_IMAGE image --ignorefile /src/.trivyignore --severity CRITICAL
+          --ignore-unfixed --exit-code 1 "$IMAGEN"
