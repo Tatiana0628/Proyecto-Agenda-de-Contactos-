@@ -1,0 +1,13 @@
+# Configuración de Gitleaks: busca secretos (tokens, llaves, contraseñas) en el código y en todo el historial de Git.
+title = "Gitleaks - Agenda de Contactos"
+
+# Usa todas las reglas por defecto de Gitleaks (GitHub, AWS, llaves privadas, tokens genéricos, etc.)
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Valores de ejemplo y de desarrollo local que no son secretos reales"
+paths = [
+  '''\.env\.example$''',
+  '''evidencias/.*''',
+]
