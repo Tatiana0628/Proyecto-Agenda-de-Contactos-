@@ -1,6 +1,9 @@
+import logging
 import os
 import time
 import psycopg2
+
+logger = logging.getLogger("agenda")
 
 DB_HOST = os.environ.get("DB_HOST", "db")
 DB_NAME = os.environ.get("DB_NAME", "agenda")
@@ -21,9 +24,12 @@ def get_connection():
                 port=DB_PORT,
             )
             return conn
-        except psycopg2.OperationalError:
+        except psycopg2.OperationalError as error:
             intentos -= 1
+            logger.warning("No se pudo conectar a PostgreSQL en %s:%s (quedan %s intentos): %s",
+                           DB_HOST, DB_PORT, intentos, str(error).strip())
             time.sleep(3)
+    logger.error("No fue posible conectar a la base de datos %s en %s:%s", DB_NAME, DB_HOST, DB_PORT)
     raise Exception("No fue posible conectar a la base de datos")
 
 

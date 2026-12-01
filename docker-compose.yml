@@ -10,6 +10,10 @@ services:
       DB_NAME: ${DB_NAME:-agenda}
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FILE: /app/logs/app.log
+    volumes:
+      - agenda_logs:/app/logs
     depends_on:
       db:
         condition: service_healthy
@@ -38,3 +42,4 @@ networks:
 
 volumes:
   agenda_data:
+  agenda_logs:
