@@ -1,9 +1,13 @@
+import os
+
 from flask import Flask, render_template, request, redirect, url_for, jsonify
 import psycopg2.extras
 from db import get_connection, init_db, buscar_duplicados
 from validaciones import validar_contacto
+from logs import configurar_logs, registrar_cierre
 
 app = Flask(__name__)
+logger = configurar_logs(app)
 
 
 def leer_formulario(origen=None):
@@ -116,17 +120,20 @@ def add():
         datos = leer_formulario()
         errores, codigo = validar_datos(datos)
         if errores:
+            logger.warning("Contacto rechazado al crear (%s): %s", codigo, " ".join(errores))
             return render_template("form.html", contacto=None, datos=datos, errores=errores), codigo
 
         conn = get_connection()
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO contactos (nombre, telefono, email, notas, disponibilidad) VALUES (%s, %s, %s, %s, %s);",
+            "INSERT INTO contactos (nombre, telefono, email, notas, disponibilidad) VALUES (%s, %s, %s, %s, %s) RETURNING id;",
             (datos["nombre"], datos["telefono"], datos["email"], datos["notas"], datos["disponibilidad"]),
         )
+        nuevo_id = cur.fetchone()[0]
         conn.commit()
         cur.close()
         conn.close()
+        logger.info("Contacto creado: id=%s nombre=%s", nuevo_id, datos["nombre"])
         return redirect(url_for("index"))
 
     return render_template("form.html", contacto=None, datos=None, errores=[])
@@ -150,6 +157,7 @@ def edit(contacto_id):
         if errores:
             cur.close()
             conn.close()
+            logger.warning("Contacto id=%s rechazado al editar (%s): %s", contacto_id, codigo, " ".join(errores))
             return render_template("form.html", contacto=contacto, datos=datos, errores=errores), codigo
 
         cur.execute(
@@ -159,6 +167,7 @@ def edit(contacto_id):
         conn.commit()
         cur.close()
         conn.close()
+        logger.info("Contacto editado: id=%s nombre=%s", contacto_id, datos["nombre"])
         return redirect(url_for("index"))
 
     cur.close()
@@ -188,14 +197,28 @@ def delete(contacto_id):
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("DELETE FROM contactos WHERE id=%s;", (contacto_id,))
+    eliminados = cur.rowcount
     conn.commit()
     cur.close()
     conn.close()
+    if eliminados:
+        logger.info("Contacto eliminado: id=%s", contacto_id)
+    else:
+        logger.warning("Se intentó eliminar el contacto id=%s, que no existe", contacto_id)
     return redirect(url_for("index"))
 
 
 if __name__ == "__main__":
     init_db()
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    # El modo debug (recarga automática y depurador web) solo se activa con FLASK_DEBUG=1:
+    # en producción expondría el depurador interactivo y duplicaría los logs.
+    debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    registrar_cierre()
+    logger.info("Aplicación iniciada en el puerto 5000 (debug=%s)", debug)
+    try:
+        app.run(host="0.0.0.0", port=5000, debug=debug)
+    finally:
+        logger.info("Aplicación detenida")
 else:
     init_db()
+    logger.info("Aplicación cargada (base de datos inicializada)")
