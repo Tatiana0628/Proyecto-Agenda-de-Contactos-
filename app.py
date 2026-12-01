@@ -2,12 +2,15 @@ import os
 
 from flask import Flask, render_template, request, redirect, url_for, jsonify
 import psycopg2.extras
-from db import get_connection, init_db, buscar_duplicados
+from db import get_connection, init_db, buscar_duplicados, contar_contactos
 from validaciones import validar_contacto
 from logs import configurar_logs, registrar_cierre
+from metricas import (CONTACTOS_CREADOS, CONTACTOS_EDITADOS, CONTACTOS_ELIMINADOS, registrar_metricas,
+                      registrar_rechazo)
 
 app = Flask(__name__)
 logger = configurar_logs(app)
+registrar_metricas(app, contar_contactos)
 
 
 def leer_formulario(origen=None):
@@ -121,6 +124,7 @@ def add():
         errores, codigo = validar_datos(datos)
         if errores:
             logger.warning("Contacto rechazado al crear (%s): %s", codigo, " ".join(errores))
+            registrar_rechazo(codigo, origen="formulario")
             return render_template("form.html", contacto=None, datos=datos, errores=errores), codigo
 
         conn = get_connection()
@@ -134,6 +138,7 @@ def add():
         cur.close()
         conn.close()
         logger.info("Contacto creado: id=%s nombre=%s", nuevo_id, datos["nombre"])
+        CONTACTOS_CREADOS.inc()
         return redirect(url_for("index"))
 
     return render_template("form.html", contacto=None, datos=None, errores=[])
@@ -158,6 +163,7 @@ def edit(contacto_id):
             cur.close()
             conn.close()
             logger.warning("Contacto id=%s rechazado al editar (%s): %s", contacto_id, codigo, " ".join(errores))
+            registrar_rechazo(codigo, origen="formulario")
             return render_template("form.html", contacto=contacto, datos=datos, errores=errores), codigo
 
         cur.execute(
@@ -168,6 +174,7 @@ def edit(contacto_id):
         cur.close()
         conn.close()
         logger.info("Contacto editado: id=%s nombre=%s", contacto_id, datos["nombre"])
+        CONTACTOS_EDITADOS.inc()
         return redirect(url_for("index"))
 
     cur.close()
@@ -188,7 +195,9 @@ def api_validar_contacto():
         excluir_id = int(excluir_id) if excluir_id else None
     except (TypeError, ValueError):
         excluir_id = None
-    errores, _ = validar_datos(datos, excluir_id)
+    errores, codigo = validar_datos(datos, excluir_id)
+    if errores:
+        registrar_rechazo(codigo, origen="api")
     return jsonify({"valido": not errores, "errores": errores})
 
 
@@ -203,6 +212,7 @@ def delete(contacto_id):
     conn.close()
     if eliminados:
         logger.info("Contacto eliminado: id=%s", contacto_id)
+        CONTACTOS_ELIMINADOS.inc()
     else:
         logger.warning("Se intentó eliminar el contacto id=%s, que no existe", contacto_id)
     return redirect(url_for("index"))

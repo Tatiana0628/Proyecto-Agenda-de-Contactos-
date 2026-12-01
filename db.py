@@ -33,6 +33,17 @@ def get_connection():
     raise Exception("No fue posible conectar a la base de datos")
 
 
+def contar_contactos():
+    """Cantidad de contactos guardados (la usa la métrica agenda_contactos_total)."""
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT COUNT(*) FROM contactos;")
+    total = cur.fetchone()[0]
+    cur.close()
+    conn.close()
+    return total
+
+
 def buscar_duplicados(telefono, email, excluir_id=None):
     """Devuelve mensajes de error si el teléfono o el email ya pertenecen a otro contacto.
 
