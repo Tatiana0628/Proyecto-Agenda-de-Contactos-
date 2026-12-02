@@ -1,0 +1,91 @@
+# Despliegue completo con observabilidad: ejecuta la imagen PUBLICADA en GHCR junto con
+# PostgreSQL, Prometheus (recolecta métricas) y Grafana (dashboard).
+#
+# Uso:      docker compose -f docker-compose.monitoreo.yml up -d
+# App:      http://localhost:8080
+# Métricas: http://localhost:8080/metrics
+# Prometheus: http://localhost:9090      Grafana: http://localhost:3000  (admin / admin)
+#
+# Para probar una imagen construida localmente:  docker build -t agenda-local .
+#   y luego:  WEB_IMAGE=agenda-local docker compose -f docker-compose.monitoreo.yml up -d
+services:
+  web:
+    image: ${WEB_IMAGE:-ghcr.io/tatiana0628/agenda-contactos:latest}
+    container_name: agenda_web_monitoreo
+    ports:
+      - "8080:5000"
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-agenda}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FILE: /app/logs/app.log
+    volumes:
+      - agenda_logs:/app/logs
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - agenda_net
+
+  db:
+    image: postgres:16
+    container_name: agenda_db_monitoreo
+    environment:
+      POSTGRES_DB: ${DB_NAME:-agenda}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    volumes:
+      - agenda_data_monitoreo:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agenda_net
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: agenda_prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - web
+    networks:
+      - agenda_net
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: agenda_grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - agenda_net
+
+networks:
+  agenda_net:
+
+volumes:
+  agenda_data_monitoreo:
+  agenda_logs:
+  prometheus_data:
+  grafana_data:

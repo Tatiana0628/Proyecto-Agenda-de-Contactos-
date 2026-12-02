@@ -1,0 +1,16 @@
+# Prometheus lee (scrape) las métricas de la aplicación cada 5 segundos.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: agenda
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["web:5000"]   # nombre del servicio en docker-compose.monitoreo.yml y puerto interno
+        labels:
+          app: agenda-contactos
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
