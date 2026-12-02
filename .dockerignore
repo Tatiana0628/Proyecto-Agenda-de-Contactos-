@@ -11,3 +11,5 @@ docker-compose*.yml
 README.md
 GUION_VIDEO.md
 logs/
+monitoring/
+evidencias/

@@ -1,0 +1,11 @@
+# Carga automáticamente los dashboards en JSON de /var/lib/grafana/dashboards.
+apiVersion: 1
+
+providers:
+  - name: agenda
+    folder: Agenda de Contactos
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
