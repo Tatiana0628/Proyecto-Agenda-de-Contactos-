@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 # No generar archivos .pyc y mostrar los logs de inmediato (sin búfer)
 ENV PYTHONDONTWRITEBYTECODE=1 \
